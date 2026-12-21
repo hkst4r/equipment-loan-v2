@@ -1,6 +1,7 @@
 import 'package:equipment_loan_v1_starter_app/json_functions/json_load_save.dart';
 import 'package:equipment_loan_v1_starter_app/model/loan.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' as foundation;
 
 var equipment = <String, String>{
   'ACM-01': 'Action Camera',
@@ -70,11 +71,11 @@ class _LoanDeskState extends State<LoanDesk> {
       if (!mounted) return;
       setState(() {
         jsonLoadSave = openedJSON;
-        print(savedLoans);
+        foundation.debugPrint('Loaded ${savedLoans.length} loans');
         loans = savedLoans;
       });
     } catch (e) {
-      print('Error saving loans: $e');
+      foundation.debugPrint('Error loading loans: $e');
 
       if (!mounted) return;
       //setState(() => loadError = 'Could not open saved loans.');
@@ -95,9 +96,9 @@ class _LoanDeskState extends State<LoanDesk> {
         loans = updated;
       });
 
-      print('Successfully saved ${loans.length} loans');
+      foundation.debugPrint('Successfully saved ${loans.length} loans');
     } catch (e) {
-      print('Error saving loans: $e');
+      foundation.debugPrint('Error saving loans: $e');
 
       if (!mounted) return;
 
