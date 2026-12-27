@@ -60,4 +60,5 @@ void main() {
 
     expect(database.loadLoans(), isEmpty);
   });
+  //qed naqlu d database u nifhuha, data persistence when closed, not in memory, ma jintiflx meta jintefa
 }

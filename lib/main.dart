@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'theme/app_theme.dart';
+
 import 'model/borrower.dart';
 import 'model/loan_v2.dart';
 import 'services/database_service.dart';
@@ -23,22 +25,44 @@ void main() {
   runApp(const MainApp());
 }
 
-class MainApp extends StatelessWidget {
+class MainApp extends StatefulWidget {
   const MainApp({super.key});
+
+  @override
+  State<MainApp> createState() => _MainAppState();
+}
+
+class _MainAppState extends State<MainApp> {
+  ThemeMode themeMode = ThemeMode.light;
+
+  void changeTheme(ThemeMode mode) {
+    setState(() {
+      themeMode = mode;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'MCAST Equipment Loans',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.deepPurple),
-      home: const LoanDesk(),
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: themeMode,
+      home: LoanDesk(themeMode: themeMode, onThemeChanged: changeTheme),
     );
   }
 }
 
 class LoanDesk extends StatefulWidget {
-  const LoanDesk({super.key});
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeChanged;
+
+  const LoanDesk({
+    super.key,
+    required this.themeMode,
+    required this.onThemeChanged,
+  });
 
   @override
   State<LoanDesk> createState() => _LoanDeskState();
@@ -271,9 +295,35 @@ class _LoanDeskState extends State<LoanDesk> {
     );
   }
 
+  Widget buildSettings() {
+    final scheme = Theme.of(context).colorScheme;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Appearance', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        for (final mode in [ThemeMode.light, ThemeMode.dark])
+          Card(
+            color: widget.themeMode == mode
+                ? scheme.secondaryContainer
+                : scheme.surface,
+            child: ListTile(
+              title: Text(mode == ThemeMode.light ? 'Light' : 'Dark'),
+              trailing: widget.themeMode == mode
+                  ? const Icon(Icons.check)
+                  : null,
+              selected: widget.themeMode == mode,
+              onTap: () => widget.onThemeChanged(mode),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    const titles = ['Catalogue', 'Loans', 'Users'];
+    const titles = ['Catalogue', 'Loans', 'Users', 'Settings'];
 
     return Scaffold(
       appBar: AppBar(title: Text(titles[screen])),
@@ -300,7 +350,8 @@ class _LoanDeskState extends State<LoanDesk> {
           : switch (screen) {
               0 => buildCatalogue(),
               1 => buildLoans(),
-              _ => buildUsers(),
+              2 => buildUsers(),
+              _ => buildSettings(),
             },
     );
   }

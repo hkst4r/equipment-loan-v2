@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   hive_ce: ^2.26.7
-  material_ui: ^1.1.0
+  material_ui: ^1.14.0
   path_provider: ^2.1.6
   uuid: ^4.7.0
 
