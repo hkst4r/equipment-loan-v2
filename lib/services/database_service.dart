@@ -1,5 +1,7 @@
 import 'package:hive_ce/hive.dart';
 
+//separating business logic from presentation logic, is service class tiehu hsieb
+//kull database operations u d data model, presentation l iscreens
 import '../model/borrower.dart';
 import '../model/loan_v2.dart';
 
@@ -34,7 +36,23 @@ class DatabaseService {
 
   Future<void> saveLoan(LoanV2 loan) async {
     if (!_borrowersBox.containsKey(loan.borrowerId)) {
+      //borrower irid jezizti
       throw StateError('Borrower does not exist.');
+    }
+
+    final activeLoans = loadLoans();
+
+    if (activeLoans.any((entry) => entry.itemId == loan.itemId)) {
+      //equipment cannot be borrowed twice
+      throw StateError('This equipment is already on loan.');
+    }
+
+    final borrowerLoans = activeLoans
+        .where((entry) => entry.borrowerId == loan.borrowerId)
+        .length; //mux iktar min 2 loans per borrower
+
+    if (borrowerLoans >= 2) {
+      throw StateError('This borrower already has two active loans.');
     }
 
     await _loansBox.put(loan.loanId, loan.toMap());

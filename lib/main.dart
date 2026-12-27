@@ -1,15 +1,22 @@
-import 'package:equipment_loan_v1_starter_app/json_functions/json_load_save.dart';
-import 'package:equipment_loan_v1_starter_app/model/loan.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' as foundation;
+import 'package:path_provider/path_provider.dart';
 
-var equipment = <String, String>{
+import 'model/borrower.dart';
+import 'model/loan_v2.dart';
+import 'services/database_service.dart';
+import 'screens/borrower_form.dart';
+
+const largeCatalogue = false;
+
+final equipment = <String, String>{
   'ACM-01': 'Action Camera',
   'TRI-01': 'Travel tripod',
   'MIC-01': 'Shure microphone',
   'LPT-01': 'Dell Laptop',
   'AUD-01': 'Audio recorder',
   'GIM-01': 'Handheld gimbal',
+  if (largeCatalogue)
+    for (var i = 1; i <= 200; i++) 'KIT-$i': 'Media kit $i',
 };
 
 void main() {
@@ -22,14 +29,10 @@ class MainApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MCAST Equipment Loan Administration',
+      title: 'MCAST Equipment Loans',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: Colors.deepPurple,
-        brightness:
-            Brightness.dark, // dark theme base on the colour seed deepPurple
-      ),
-      home: LoanDesk(),
+      theme: ThemeData(colorSchemeSeed: Colors.deepPurple),
+      home: const LoanDesk(),
     );
   }
 }
@@ -38,72 +41,75 @@ class LoanDesk extends StatefulWidget {
   const LoanDesk({super.key});
 
   @override
-  State<LoanDesk> createState() {
-    return _LoanDeskState();
-  }
+  State<LoanDesk> createState() => _LoanDeskState();
 }
 
 class _LoanDeskState extends State<LoanDesk> {
-  //switch to generate 200 entries for profiling and testing
-  var largeCatalogue = true;
+  DatabaseService? database;
+
+  List<Borrower> borrowers = [];
+  List<LoanV2> loans = [];
 
   int screen = 0;
-  JSONLoadSave? jsonLoadSave;
   bool saving = false;
-  List<Loan> loans = [];
+  String? loadError;
 
   @override
   void initState() {
     super.initState();
     load();
-
-    if (largeCatalogue) {
-      equipment.addAll({
-        for (var i = 1; i <= 200; i++) 'KIT-$i': 'Media kit $i',
-      });
-    }
   }
 
   Future<void> load() async {
     try {
-      final openedJSON = await JSONLoadSave.open();
-      final savedLoans = await openedJSON.read();
-      if (!mounted) return;
-      setState(() {
-        jsonLoadSave = openedJSON;
-        foundation.debugPrint('Loaded ${savedLoans.length} loans');
-        loans = savedLoans;
-      });
-    } catch (e) {
-      foundation.debugPrint('Error loading loans: $e');
+      final directory = await getApplicationDocumentsDirectory();
+      final opened = await DatabaseService.open(directory.path);
 
       if (!mounted) return;
-      //setState(() => loadError = 'Could not open saved loans.');
+
+      setState(() {
+        database = opened;
+        borrowers = opened.loadBorrowers();
+        loans = opened.loadLoans();
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        loadError = 'Could not load the database.';
+      });
+      debugPrint(e.toString());
     }
   }
 
-  Future<void> save(List<Loan> updated) async {
-    if (jsonLoadSave == null || saving) return;
+  void showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> saveChange(
+    Future<void> Function(DatabaseService) operation,
+  ) async {
+    final db = database;
+
+    if (db == null || saving) return;
 
     setState(() => saving = true);
 
     try {
-      await jsonLoadSave!.write(updated);
+      await operation(db);
 
       if (!mounted) return;
 
       setState(() {
-        loans = updated;
+        borrowers = db.loadBorrowers();
+        loans = db.loadLoans();
       });
-
-      foundation.debugPrint('Successfully saved ${loans.length} loans');
     } catch (e) {
-      foundation.debugPrint('Error saving loans: $e');
-
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save the change. Try again.')),
+      showMessage(
+        e is StateError ? e.message.toString() : 'Could not save the change.',
       );
     } finally {
       if (mounted) {
@@ -112,46 +118,98 @@ class _LoanDeskState extends State<LoanDesk> {
     }
   }
 
-  Future<void> borrow(String itemId) async {
-    // if (saving || isOnLoan(itemId)) return;
-    final borrowedDateTime = DateTime.now();
-    final loan = Loan(
-      itemId: itemId,
-      borrowedDateTime: borrowedDateTime,
-      dueDateTime: borrowedDateTime.add(const Duration(hours: 48)),
-    );
-    await save([...loans, loan]);
+  int activeLoanCount(String borrowerId) {
+    return loans.where((loan) => loan.borrowerId == borrowerId).length;
   }
 
-  bool isOnLoan(String itemId) => loans.any((loan) => loan.itemId == itemId);
+  String borrowerName(String id) {
+    for (final borrower in borrowers) {
+      if (borrower.id == id) return borrower.name;
+    }
+    return id;
+  }
 
-  Future<void> returnLoan(Loan loan) async {
-    if (saving) return;
-    await save(loans.where((entry) => entry.itemId != loan.itemId).toList());
+  bool isOnLoan(String itemId) {
+    return loans.any((loan) => loan.itemId == itemId);
+  }
+
+  Future<void> editBorrower([Borrower? existing]) async {
+    final borrower = await Navigator.push<Borrower>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => BorrowerForm(
+          borrower: existing,
+          existingIds: borrowers.map((b) => b.id).toSet(),
+        ),
+      ),
+    );
+
+    if (!mounted || borrower == null) return;
+
+    await saveChange((db) => db.saveBorrower(borrower));
+  }
+
+  Future<void> borrow(String itemId) async {
+    if (saving || isOnLoan(itemId)) return;
+
+    if (borrowers.isEmpty) {
+      showMessage('Add a borrower first.');
+      return;
+    }
+
+    final borrowerId = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Select borrower'),
+        children: borrowers.map((borrower) {
+          return SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(dialogContext, borrower.id);
+            },
+            child: Text(
+              '${borrower.name} '
+              '(${activeLoanCount(borrower.id)}/2 loans)',
+            ),
+          );
+        }).toList(),
+      ),
+    );
+
+    if (!mounted || borrowerId == null) return;
+
+    final now = DateTime.now();
+
+    final loan = LoanV2(
+      itemId: itemId,
+      borrowerId: borrowerId,
+      borrowedDateTime: now,
+      dueDateTime: now.add(const Duration(hours: 48)),
+    );
+
+    await saveChange((db) => db.saveLoan(loan));
+  }
+
+  Future<void> returnLoan(LoanV2 loan) async {
+    await saveChange((db) => db.returnLoan(loan.loanId));
   }
 
   Widget buildCatalogue() {
-    // Convert the map entries to a list once before building
     final entries = equipment.entries.toList();
 
     return ListView.builder(
-      padding: EdgeInsets.all(12),
+      padding: const EdgeInsets.all(12),
       itemCount: entries.length,
       itemBuilder: (context, index) {
-        var item = entries[index];
+        final item = entries[index];
+        final onLoan = isOnLoan(item.key);
+
         return Card(
           child: ListTile(
             title: Text(item.value),
-
-            subtitle: Text(
-              '${item.key} · ${isOnLoan(item.key) ? 'On loan' : 'Available'}',
-            ),
-
+            subtitle: Text('${item.key} | ${onLoan ? 'On loan' : 'Available'}'),
             trailing: TextButton(
-              onPressed: saving || jsonLoadSave == null || isOnLoan(item.key)
-                  ? null
-                  : () => borrow(item.key),
-              child: const Text('Borrow'),
+              onPressed: saving || onLoan ? null : () => borrow(item.key),
+              child: Text(onLoan ? 'On loan' : 'Borrow'),
             ),
           ),
         );
@@ -160,18 +218,23 @@ class _LoanDeskState extends State<LoanDesk> {
   }
 
   Widget buildLoans() {
-    // Convert the map entries to a list once before building
+    if (loans.isEmpty) {
+      return const Center(child: Text('No active loans'));
+    }
 
-    if (loans.isEmpty) return const Center(child: Text('No active loans'));
     return ListView.builder(
-      itemCount: loans.length,
       padding: const EdgeInsets.all(12),
+      itemCount: loans.length,
       itemBuilder: (context, index) {
-        var loan = loans[index];
+        final loan = loans[index];
+
         return Card(
           child: ListTile(
             title: Text(equipment[loan.itemId] ?? loan.itemId),
-            subtitle: Text('Due ${formatDueTime(loan.dueDateTime)}'),
+            subtitle: Text(
+              '${borrowerName(loan.borrowerId)} | '
+              'Due ${formatDueTime(loan.dueDateTime)}',
+            ),
             trailing: TextButton(
               onPressed: saving ? null : () => returnLoan(loan),
               child: const Text('Return'),
@@ -182,24 +245,63 @@ class _LoanDeskState extends State<LoanDesk> {
     );
   }
 
+  Widget buildUsers() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        FilledButton(
+          onPressed: saving ? null : () => editBorrower(),
+          child: const Text('Add user'),
+        ),
+        for (final borrower in borrowers)
+          Card(
+            child: ListTile(
+              title: Text(borrower.name),
+              subtitle: Text(
+                '${borrower.role == BorrowerRole.student ? 'Student' : 'Lecturer'}'
+                ' | ${activeLoanCount(borrower.id)} active loans',
+              ),
+              trailing: TextButton(
+                onPressed: saving ? null : () => editBorrower(borrower),
+                child: const Text('Edit'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final title = screen == 0 ? 'Catalogue' : 'Loans';
-    return Scaffold(
-      appBar: AppBar(title: Text('$title · Version 1')),
-      body: screen == 0 ? buildCatalogue() : buildLoans(),
+    const titles = ['Catalogue', 'Loans', 'Users'];
 
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: screen,
-        onDestinationSelected: (value) => setState(() => screen = value),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.inventory_2),
-            label: 'Catalogue',
-          ),
-          NavigationDestination(icon: Icon(Icons.schedule), label: 'Loans'),
-        ],
+    return Scaffold(
+      appBar: AppBar(title: Text(titles[screen])),
+      drawer: Drawer(
+        child: ListView(
+          children: [
+            const DrawerHeader(child: Text('MCAST Equipment Loans')),
+            for (var i = 0; i < titles.length; i++)
+              ListTile(
+                title: Text(titles[i]),
+                selected: screen == i,
+                onTap: () {
+                  setState(() => screen = i);
+                  Navigator.pop(context);
+                },
+              ),
+          ],
+        ),
       ),
+      body: loadError != null
+          ? Center(child: Text(loadError!))
+          : database == null
+          ? const Center(child: CircularProgressIndicator())
+          : switch (screen) {
+              0 => buildCatalogue(),
+              1 => buildLoans(),
+              _ => buildUsers(),
+            },
     );
   }
 
@@ -207,6 +309,7 @@ class _LoanDeskState extends State<LoanDesk> {
     final formats = MaterialLocalizations.of(context);
     final date = formats.formatMediumDate(dt);
     final time = formats.formatTimeOfDay(TimeOfDay.fromDateTime(dt));
+
     return '$date at $time';
   }
 }
