@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'dart:io';
+
+import 'package:uuid/uuid.dart';
+
+import 'screens/borrow_screen.dart';
 import 'theme/app_theme.dart';
 
 import 'model/borrower.dart';
@@ -106,6 +111,45 @@ class _LoanDeskState extends State<LoanDesk> {
     }
   }
 
+  Future<void> showPhoto(LoanV2 loan) async {
+    final path = loan.photoPath;
+
+    if (path == null) return;
+
+    final directory = await getApplicationDocumentsDirectory();
+
+    final file = File('${directory.path}/$path');
+
+    final exists = await file.exists();
+
+    if (!mounted) return;
+
+    if (!exists) {
+      showMessage('Condition photo could not be found.');
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(equipment[loan.itemId] ?? loan.itemId),
+        content: Image.file(
+          file,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) {
+            return const Text('Could not display photo.');
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void showMessage(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -181,40 +225,88 @@ class _LoanDeskState extends State<LoanDesk> {
       return;
     }
 
-    final borrowerId = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Select borrower'),
-        children: borrowers.map((borrower) {
-          return SimpleDialogOption(
-            onPressed: () {
-              Navigator.pop(dialogContext, borrower.id);
-            },
-            child: Text(
-              '${borrower.name} '
-              '(${activeLoanCount(borrower.id)}/2 loans)',
-            ),
-          );
-        }).toList(),
+    final request = await Navigator.push<BorrowRequest>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => BorrowScreen(
+          itemId: itemId,
+          itemName: equipment[itemId] ?? itemId,
+          borrowers: borrowers,
+          activeLoanCount: activeLoanCount,
+        ),
       ),
     );
 
-    if (!mounted || borrowerId == null) return;
+    if (!mounted || request == null) return;
 
-    final now = DateTime.now();
+    await saveChange((db) async {
+      final loanId = const Uuid().v4();
+      final now = DateTime.now();
 
-    final loan = LoanV2(
-      itemId: itemId,
-      borrowerId: borrowerId,
-      borrowedDateTime: now,
-      dueDateTime: now.add(const Duration(hours: 48)),
-    );
+      String? photoPath;
+      File? storedPhoto;
 
-    await saveChange((db) => db.saveLoan(loan));
+      try {
+        final photo = request.photo;
+
+        if (photo != null) {
+          final directory = await getApplicationDocumentsDirectory();
+
+          photoPath = 'condition_photos/$loanId-${photo.name}';
+
+          storedPhoto = File('${directory.path}/$photoPath');
+
+          await storedPhoto.parent.create(recursive: true);
+
+          await photo.saveTo(storedPhoto.path);
+        }
+
+        final loan = LoanV2(
+          loanId: loanId,
+          itemId: itemId,
+          borrowerId: request.borrowerId,
+          borrowedDateTime: now,
+          dueDateTime: now.add(const Duration(hours: 48)),
+          photoPath: photoPath,
+        );
+
+        await db.saveLoan(loan);
+      } catch (_) {
+        if (storedPhoto != null) {
+          try {
+            if (await storedPhoto.exists()) {
+              await storedPhoto.delete();
+            }
+          } catch (e) {
+            debugPrint(e.toString());
+          }
+        }
+
+        rethrow;
+      }
+    });
   }
 
   Future<void> returnLoan(LoanV2 loan) async {
-    await saveChange((db) => db.returnLoan(loan.loanId));
+    await saveChange((db) async {
+      await db.returnLoan(loan.loanId);
+
+      final path = loan.photoPath;
+
+      if (path != null) {
+        try {
+          final directory = await getApplicationDocumentsDirectory();
+
+          final file = File('${directory.path}/$path');
+
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (e) {
+          debugPrint('Photo cleanup failed: $e');
+        }
+      }
+    });
   }
 
   Widget buildCatalogue() {
@@ -253,15 +345,44 @@ class _LoanDeskState extends State<LoanDesk> {
         final loan = loans[index];
 
         return Card(
-          child: ListTile(
-            title: Text(equipment[loan.itemId] ?? loan.itemId),
-            subtitle: Text(
-              '${borrowerName(loan.borrowerId)} | '
-              'Due ${formatDueTime(loan.dueDateTime)}',
-            ),
-            trailing: TextButton(
-              onPressed: saving ? null : () => returnLoan(loan),
-              child: const Text('Return'),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  equipment[loan.itemId] ?? loan.itemId,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+
+                Text(
+                  '${borrowerName(loan.borrowerId)} | '
+                  'Due ${formatDueTime(loan.dueDateTime)}',
+                ),
+
+                if (loan.dueDateTime.isBefore(DateTime.now()))
+                  Text(
+                    'Overdue',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: saving ? null : () => returnLoan(loan),
+                      child: const Text('Return'),
+                    ),
+
+                    if (loan.photoPath != null)
+                      TextButton(
+                        onPressed: () => showPhoto(loan),
+                        child: const Text('Photo'),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         );
