@@ -12,6 +12,7 @@ import 'model/borrower.dart';
 import 'model/loan_v2.dart';
 import 'services/database_service.dart';
 import 'screens/borrower_form.dart';
+import 'services/notification_service.dart';
 
 const largeCatalogue = false;
 
@@ -78,6 +79,8 @@ class _LoanDeskState extends State<LoanDesk> {
 
   List<Borrower> borrowers = [];
   List<LoanV2> loans = [];
+  final notifications = NotificationService();
+  bool demoReminder = false;
 
   int screen = 0;
   bool saving = false;
@@ -271,6 +274,21 @@ class _LoanDeskState extends State<LoanDesk> {
         );
 
         await db.saveLoan(loan);
+
+        try {
+          await notifications.scheduleReminder(
+            itemId: loan.itemId,
+            itemName: equipment[loan.itemId] ?? loan.itemId,
+            dueDateTime: loan.dueDateTime,
+            demoMode: demoReminder,
+          );
+        } catch (e) {
+          debugPrint('Reminder scheduling failed: $e');
+
+          if (mounted) {
+            showMessage('Loan saved, but reminder could not be scheduled.');
+          }
+        }
       } catch (_) {
         if (storedPhoto != null) {
           try {
@@ -290,6 +308,15 @@ class _LoanDeskState extends State<LoanDesk> {
   Future<void> returnLoan(LoanV2 loan) async {
     await saveChange((db) async {
       await db.returnLoan(loan.loanId);
+      try {
+        await notifications.cancelReminder(loan.itemId);
+      } catch (e) {
+        debugPrint('Reminder cancellation failed: $e');
+
+        if (mounted) {
+          showMessage('Equipment returned, but reminder cancellation failed.');
+        }
+      }
 
       final path = loan.photoPath;
 
@@ -438,6 +465,24 @@ class _LoanDeskState extends State<LoanDesk> {
               onTap: () => widget.onThemeChanged(mode),
             ),
           ),
+        const SizedBox(height: 24),
+
+        Text('Testing', style: Theme.of(context).textTheme.titleLarge),
+
+        const SizedBox(height: 12),
+
+        Card(
+          child: SwitchListTile(
+            title: const Text('Demo reminder'),
+            subtitle: const Text('Schedule reminders after 30 seconds'),
+            value: demoReminder,
+            onChanged: (value) {
+              setState(() {
+                demoReminder = value;
+              });
+            },
+          ),
+        ),
       ],
     );
   }

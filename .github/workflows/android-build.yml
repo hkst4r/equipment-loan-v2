@@ -25,6 +25,9 @@ jobs:
       - name: Analyse Flutter code
         run: flutter analyze
 
+      - name: Run Flutter tests
+        run: flutter test
+
       - name: Build Android APK
         run: flutter build apk --debug
 
